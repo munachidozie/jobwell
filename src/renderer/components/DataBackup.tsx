@@ -1,9 +1,163 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  chooseSyncFolder,
+  clearSyncFolder,
+  getStatus,
+  pull,
+  push,
+  type SyncStatus,
+} from "../bridge/syncClient";
+
+// Cloud sync panel: the app keeps an ENCRYPTED backup in a folder the user
+// controls (their Dropbox/Drive). Other devices read it from the same synced
+// folder — no creator server, no creator access. Last-write-wins with a confirm.
+function CloudSync({ onChanged }: { onChanged: () => void }) {
+  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [pass, setPass] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [confirmPull, setConfirmPull] = useState(false);
+
+  async function refresh() {
+    setStatus(await getStatus());
+  }
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  async function pickFolder() {
+    const f = await chooseSyncFolder();
+    if (f) {
+      setMsg(`Sync folder set to ${f}`);
+      await refresh();
+    }
+  }
+
+  async function doPush() {
+    if (!status?.hasPassphrase && pass.length < 6) {
+      setMsg("Set a sync passphrase (at least 6 characters) first.");
+      return;
+    }
+    setBusy(true);
+    const r = await push(pass.length >= 6 ? pass : undefined);
+    setBusy(false);
+    setPass("");
+    setMsg(r.ok ? "Backed up to your sync folder." : `Sync failed: ${r.error}`);
+    await refresh();
+  }
+
+  async function doPull() {
+    setBusy(true);
+    try {
+      const summary = await pull(pass.length >= 6 ? pass : undefined);
+      setMsg(
+        `Pulled from sync: ${summary.jobsImported} jobs, ${summary.applicationsImported} applications${summary.profileImported ? ", profile" : ""}.`,
+      );
+      onChanged();
+    } catch (e) {
+      setMsg(`Couldn't pull: ${String(e)}`);
+    } finally {
+      setBusy(false);
+      setConfirmPull(false);
+      setPass("");
+      await refresh();
+    }
+  }
+
+  async function forget() {
+    await clearSyncFolder();
+    setMsg("Sync folder disconnected (your data stays).");
+    await refresh();
+  }
+
+  return (
+    <div className="job" style={{ display: "block", marginTop: 20 }}>
+      <h3>Cloud sync (your own storage)</h3>
+      <p className="hint">
+        Point this at a folder inside your own cloud storage (Dropbox, OneDrive,
+        Drive, iCloud). JobWell writes an <strong>encrypted</strong> backup
+        there; your other devices read it from the same synced folder. Nothing
+        goes to any JobWell server — only your cloud sees it, and only as
+        ciphertext. Keep your passphrase safe: it's the only key, and it never
+        leaves your device.
+      </p>
+
+      {!status?.folder ? (
+        <button className="primary" onClick={pickFolder} disabled={busy}>
+          Choose sync folder…
+        </button>
+      ) : (
+        <>
+          <div className="meta" style={{ marginBottom: 8 }}>
+            <span className="badge">📁 {status.folder}</span>
+            {status.remote.exists && status.remote.exportedAt && (
+              <span className="badge">
+                remote backup: {new Date(status.remote.exportedAt).toLocaleString()}
+              </span>
+            )}
+            {status.newerAvailable && (
+              <span className="badge alert">⬇ newer backup available</span>
+            )}
+          </div>
+
+          {!status.hasPassphrase && (
+            <label>
+              Sync passphrase (set once; stored securely on this device)
+              <input
+                type="password"
+                value={pass}
+                placeholder="at least 6 characters"
+                onChange={(e) => setPass(e.target.value)}
+              />
+            </label>
+          )}
+          {status.hasPassphrase && status.newerAvailable && (
+            <label>
+              Passphrase (to read the newer backup, if different device)
+              <input
+                type="password"
+                value={pass}
+                placeholder="leave blank to use the saved one"
+                onChange={(e) => setPass(e.target.value)}
+              />
+            </label>
+          )}
+
+          <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            <button className="primary" onClick={doPush} disabled={busy}>
+              Back up now
+            </button>
+            {status.remote.exists &&
+              (confirmPull ? (
+                <>
+                  <span className="hint">Replace local data with the synced backup?</span>
+                  <button className="tab danger" onClick={doPull} disabled={busy}>
+                    Yes, pull &amp; replace
+                  </button>
+                  <button className="tab" onClick={() => setConfirmPull(false)}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button className="tab" onClick={() => setConfirmPull(true)} disabled={busy}>
+                  Pull from sync…
+                </button>
+              ))}
+            <span className="spacer" />
+            <button className="tab" onClick={forget} disabled={busy}>
+              Disconnect
+            </button>
+          </div>
+        </>
+      )}
+      {msg && <p className="hint" style={{ marginTop: 8 }}>{msg}</p>}
+    </div>
+  );
+}
 
 // Data & backup panel: encrypted/plain export, import (with an in-app passphrase
-// field for encrypted files), and delete-all-data. Electron renderers do NOT
-// support window.prompt/confirm/alert — so all prompts here are real in-UI
-// inputs, never browser dialogs.
+// field for encrypted files), delete-all-data, and cloud sync. Tauri has no
+// window.prompt/confirm — so all prompts here are real in-UI inputs.
 export function DataBackup({ onChanged }: { onChanged: () => void }) {
   const [passphrase, setPassphrase] = useState("");
   const [encrypt, setEncrypt] = useState(true);
@@ -123,6 +277,8 @@ export function DataBackup({ onChanged }: { onChanged: () => void }) {
   }
 
   return (
+    <>
+    <CloudSync onChanged={onChanged} />
     <div className="job" style={{ display: "block", marginTop: 20 }}>
       <h3>Data &amp; backup</h3>
       <p className="hint">
@@ -240,10 +396,12 @@ export function DataBackup({ onChanged }: { onChanged: () => void }) {
       )}
 
       <p className="hint" style={{ marginTop: 8 }}>
-        Tip: to sync across devices, export an encrypted backup into a folder
-        your cloud app syncs, then import it on the other device.
+        Tip: for automatic cross-device sync, use “Cloud sync” above. These
+        manual export/import buttons are for one-off backups or moving data by
+        hand.
       </p>
       {msg && <p className="hint">{msg}</p>}
     </div>
+    </>
   );
 }

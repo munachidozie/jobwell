@@ -11,7 +11,11 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-const SIZE = 256;
+// Coordinates below are authored in a 256-unit grid; SCALE renders them at a
+// higher resolution so `tauri icon` has a crisp source to downsample from.
+const SCALE = 4;
+const BASE = 256;
+const SIZE = BASE * SCALE;
 const here = dirname(fileURLToPath(import.meta.url));
 const outDir = join(here, "..", "build");
 
@@ -55,37 +59,39 @@ function inRoundRect(x, y, left, top, right, bottom, radius) {
 
 // Base: transparent, then a blue gradient rounded tile (the "chip"), then an
 // inset dark gradient tile — both vertical gradients for a modern, glossy feel.
+// Bounds are 256-space literals scaled up to the render resolution.
+const S = (n) => n * SCALE;
 for (let y = 0; y < SIZE; y++) {
   const t = y / (SIZE - 1);
   const accent = mix(ACCENT_TOP, ACCENT_BOT, t);
   const dark = mix(DARK_TOP, DARK_BOT, t);
   for (let x = 0; x < SIZE; x++) {
     let c = CLEAR;
-    if (inRoundRect(x, y, 0, 0, 255, 255, 56)) c = accent;
-    if (inRoundRect(x, y, 18, 18, 237, 237, 42)) c = dark;
+    if (inRoundRect(x, y, S(0), S(0), S(255), S(255), S(56))) c = accent;
+    if (inRoundRect(x, y, S(18), S(18), S(237), S(237), S(42))) c = dark;
     set(x, y, c);
   }
 }
 
-// Draw blocky "JW" from rectangles (simple, dependency-free glyphs).
+// Draw blocky "JW" from rectangles. Inputs are 256-space; scaled here.
 function rect(x0, y0, w, h, color) {
-  for (let y = y0; y < y0 + h; y++)
-    for (let x = x0; x < x0 + w; x++) set(x, y, color);
+  for (let y = S(y0); y < S(y0 + h); y++)
+    for (let x = S(x0); x < S(x0 + w); x++) set(x, y, color);
 }
 
-const T = 16; // stroke thickness
+const T = 16; // stroke thickness (256-space)
 // "J": top bar + vertical stem + bottom hook.
 rect(60, 80, 70, T, LETTER); // top bar
 rect(104, 80, T, 80, LETTER); // stem
 rect(66, 144, 54, T, LETTER); // bottom
 rect(60, 120, T, 40, LETTER); // hook up-left
 
-// "W": two V shapes via four diagonals approximated with steps.
+// "W": two V shapes via four diagonals approximated with steps (256-space).
 function diag(x0, y0, x1, y1, color) {
   const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
   for (let s = 0; s <= steps; s++) {
-    const x = Math.round(x0 + ((x1 - x0) * s) / steps);
-    const y = Math.round(y0 + ((y1 - y0) * s) / steps);
+    const x = x0 + ((x1 - x0) * s) / steps;
+    const y = y0 + ((y1 - y0) * s) / steps;
     rect(x, y, T, T, color);
   }
 }

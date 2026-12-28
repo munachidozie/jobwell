@@ -1,0 +1,5 @@
+# Resilient crate downloads on slow/unstable connections. HTTP/2 multiplexing
+# (cargo's default) fails on flaky links with "Failed receiving HTTP2 data";
+# disabling it falls back to steadier HTTP/1 transfers. Safe to keep.
+[http]
+multiplexing = false
