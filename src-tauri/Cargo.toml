@@ -1,0 +1,43 @@
+[package]
+name = "jobwell"
+version = "0.2.0"
+description = "A private, local-first job-search desktop app"
+authors = ["JobWell"]
+edition = "2021"
+
+# The library the Tauri app and (later) mobile targets link against.
+[lib]
+name = "jobwell_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Bundled SQLite so there's no system dependency to install on the user's
+# machine — the engine ships inside the app binary.
+rusqlite = { version = "0.32", features = ["bundled"] }
+# HTTP client for job-board fetching + FX + job-by-link. rustls avoids a system
+# OpenSSL dependency; blocking client keeps the Tauri command code simple
+# (commands already run off the UI thread).
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "gzip", "json"] }
+# OS-native secret storage (Windows Credential Manager / macOS Keychain /
+# Linux secret service) for the AI API key — never in the DB, never sent to the
+# renderer.
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+# Encrypted-backup crypto: scrypt KDF + AES-256-GCM, matching the existing
+# .jobwell file format so backups stay cross-compatible with older exports.
+scrypt = { version = "0.11", default-features = false }
+aes-gcm = "0.10"
+base64 = "0.22"
+rand = "0.8"
+
+[features]
+# This feature is used for production builds or when a dev server is not
+# specified, DO NOT REMOVE!!
+custom-protocol = ["tauri/custom-protocol"]
