@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AiResult, ApplicationStatus, EligibilityInfo } from "@shared/types";
 import type { DedupedJob } from "@shared/dedup";
 import { AiDocPanel } from "./AiDocPanel";
+import { openExternal } from "../bridge/openExternal";
 
 const STATUSES: ApplicationStatus[] = [
   "Applied",
@@ -32,6 +33,7 @@ function JobCard({
   onReload: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const { job, match, application, eligibility, sources, pay } = item;
 
   // Cover-letter state for this card.
@@ -100,7 +102,13 @@ function JobCard({
     <div className="job">
       <div>
         <h3>
-          <a href={job.url} target="_blank" rel="noreferrer">
+          <a
+            href={job.url}
+            onClick={(e) => {
+              e.preventDefault();
+              void openExternal(job.url);
+            }}
+          >
             {job.title}
           </a>
         </h3>
@@ -134,6 +142,28 @@ function JobCard({
         {eligibility && (
           <div className={`elig elig-${eligibility.verdict}`} title={eligibility.reason}>
             {eligibilityLabel(eligibility.verdict)} · {eligibility.reason}
+          </div>
+        )}
+        {job.description && (
+          <div style={{ marginTop: 8 }}>
+            <button
+              className="tab"
+              style={{ padding: "2px 0", color: "var(--accent)" }}
+              onClick={() => setShowDetails((d) => !d)}
+            >
+              {showDetails ? "Hide details" : "View details"}
+            </button>
+            {showDetails && (
+              <>
+                <p className="job-description">{job.description}</p>
+                <button
+                  className="link"
+                  onClick={() => openExternal(job.url)}
+                >
+                  Open full posting ↗
+                </button>
+              </>
+            )}
           </div>
         )}
         {match && (

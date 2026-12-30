@@ -1,5 +1,6 @@
 // Shared domain types used by the main process, preload bridge, and renderer.
 import type { Contact, ContactImportResult, RankedContact } from "./contacts";
+import type { LinkedInProfileData } from "./linkedinProfile";
 
 export type WorkModel = "onsite" | "hybrid" | "remote" | "unknown";
 
@@ -42,6 +43,44 @@ export interface Profile {
   // treated as a truth-gate source everywhere, so once saved, the AI may use
   // them and they stop being flagged as gaps. Defaults to [] for older profiles.
   supplementaryFacts: string[];
+
+  // ---- Structured profile (added in the structured-profile step) ----
+  // These enrich the profile without changing how matching/eligibility work
+  // (those still use the flat fields above). They feed the truth gate and the
+  // AI as additional grounded facts, and power the sectioned Profile UI.
+  // All default to "" / [] for older profiles.
+  fullName: string;
+  linkedinUrl: string;
+  education: EducationEntry[];
+  workExperience: WorkEntry[];
+}
+
+export interface EducationEntry {
+  school: string;
+  degree: string; // e.g. "B.Sc. Computer Science"
+  startDate: string; // free text or ISO-ish, e.g. "2019-11" or "2019"
+  endDate: string; // "" = present
+}
+
+// What "Build profile from my resumes" returns for the user to review/confirm.
+// Purely suggestions extracted from resume text — never auto-applied.
+export interface ProfileSuggestion {
+  ok: boolean;
+  fullName: string;
+  location: string;
+  skills: string[];
+  jobFunctions: string[];
+  education: EducationEntry[];
+  workExperience: WorkEntry[];
+  error?: string;
+}
+
+export interface WorkEntry {
+  company: string;
+  title: string;
+  startDate: string;
+  endDate: string; // "" = present
+  description: string; // optional bullet-ish summary
 }
 
 export type JobLevel =
@@ -226,8 +265,16 @@ export interface JobWellApi {
   ): Promise<SavedSearch>;
   deleteSavedSearch(id: number): Promise<void>;
   markSavedSearchSeen(id: number): Promise<void>;
-  importResume(): Promise<Resume | null>; // opens a file dialog
-  getResume(): Promise<Resume | null>;
+  importResume(): Promise<Resume | null>; // opens a file dialog; adds to the library
+  getResume(): Promise<Resume | null>; // most recent (back-compat)
+  listResumes(): Promise<Resume[]>; // all stored resumes
+  deleteResume(id: number): Promise<void>;
+  // AI-assisted, opt-in: suggest skills + job functions collated from all
+  // resumes. Returns suggestions for the user to confirm — never auto-applied.
+  suggestProfileFromResumes(): Promise<ProfileSuggestion>;
+  // Import a LinkedIn data export (CSVs) into structured profile data for the
+  // user to review/confirm. Opens a file dialog; null if cancelled.
+  importLinkedInProfile(): Promise<LinkedInProfileData | null>;
   analyzeResume(): Promise<ResumeAnalysis | null>;
   tailorForJob(jobId: string): Promise<TailorResult | null>;
   // Network: LinkedIn connections import, who-to-message, outreach drafts.
@@ -427,15 +474,30 @@ export type BoardProvider =
   | "recruitee"
   // Public global-remote aggregator feeds. Unlike the ATS providers above,
   // these are single global endpoints (no per-company slug) that return many
-  // employers' remote roles at once.
+  // employers' remote roles at once. All free, no key, no scraping.
   | "remoteok"
   | "remotive"
+  | "himalayas" // himalayas.app — remote + salary/location-restriction data
+  | "arbeitnow" // arbeitnow.com — EU-heavy, flags visa-sponsorship roles
+  | "weworkremotely" // weworkremotely.com — large remote board (RSS)
+  | "jobicy" // jobicy.com — remote jobs JSON feed
+  | "workingnomads" // workingnomads.com — curated remote jobs JSON feed
+  | "nodesk" // nodesk.co — curated remote jobs (RSS)
   // A user-configured RSS/Atom feed or JSON endpoint (config stored per source).
   | "custom";
 
 // A feed-type provider needs no employer slug; by convention its `board` is
 // just the provider name.
-export const FEED_PROVIDERS: BoardProvider[] = ["remoteok", "remotive"];
+export const FEED_PROVIDERS: BoardProvider[] = [
+  "remoteok",
+  "remotive",
+  "himalayas",
+  "arbeitnow",
+  "weworkremotely",
+  "jobicy",
+  "workingnomads",
+  "nodesk",
+];
 
 export function isFeedProvider(p: BoardProvider): boolean {
   return FEED_PROVIDERS.includes(p);

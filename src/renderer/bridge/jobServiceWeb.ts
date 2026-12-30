@@ -26,7 +26,13 @@ import { formatPay, parsePay } from "@shared/parsers";
 import { applyFilter } from "@shared/filtering";
 import { checkTruth, type TruthSources } from "@shared/truthGate";
 import { formatRoles } from "@shared/synonyms";
-import type { AiConfigInput, AiResult, BoardRef, InterviewPrep } from "@shared/types";
+import type {
+  AiConfigInput,
+  AiResult,
+  BoardRef,
+  InterviewPrep,
+  ProfileSuggestion,
+} from "@shared/types";
 import { TauriStorage } from "./storageClient";
 import { fetchBoardsWeb, fetchCustomWeb, fetchFxRatesWeb } from "./scrapersWeb";
 import { resolveJobLinkWeb } from "./jobLinkWeb";
@@ -34,22 +40,44 @@ import { aiClearKey, aiHasKey, aiStoreKey, chat } from "./aiClient";
 
 const storage = new TauriStorage();
 
+// Render a profile's structured education/work history into plain text, so it
+// contributes to the truth-gate source pool and AI context — part of the
+// collated picture of the user.
+function renderStructuredProfile(p: Profile): string {
+  const lines: string[] = [];
+  if (p.fullName) lines.push(p.fullName);
+  for (const w of p.workExperience ?? []) {
+    const span = [w.startDate, w.endDate || "present"].filter(Boolean).join("–");
+    lines.push(`${w.title} at ${w.company} (${span}). ${w.description ?? ""}`.trim());
+  }
+  for (const e of p.education ?? []) {
+    const span = [e.startDate, e.endDate || "present"].filter(Boolean).join("–");
+    lines.push(`${e.degree} — ${e.school} (${span})`.trim());
+  }
+  return lines.join("\n");
+}
+
 // Build the truth-gate allowed-fact set from the user's real data (+ any
 // gap-fill facts they typed). Ported from the Electron JobService.truthSources.
 async function truthSources(
   jobId?: string,
   extraFacts?: string[],
 ): Promise<TruthSources | null> {
-  const [profile, resume] = await Promise.all([
+  // Use the COMBINED text of all resumes — the collated picture of the user —
+  // so a fact present in ANY resume is accepted by the truth gate.
+  const [profile, combined] = await Promise.all([
     storage.getProfile(),
-    storage.getResume(),
+    storage.combinedResumeText(),
   ]);
-  if (!profile && !resume && !(extraFacts && extraFacts.length)) return null;
+  if (!profile && !combined && !(extraFacts && extraFacts.length)) return null;
   const job = jobId ? (await storage.listJobs()).find((j) => j.id === jobId) : undefined;
   const saved = profile?.supplementaryFacts ?? [];
+  // Render the structured education/work history into text so it counts as a
+  // truth-gate source too (part of the collated picture of the user).
+  const structured = profile ? renderStructuredProfile(profile) : "";
   const allExtra = [...saved, ...(extraFacts ?? [])].filter((f) => f.trim()).join("\n");
   return {
-    resumeText: `${resume?.text ?? ""}${allExtra ? `\n${allExtra}` : ""}`,
+    resumeText: `${combined}${structured ? `\n${structured}` : ""}${allExtra ? `\n${allExtra}` : ""}`,
     profileSkills: profile?.skills ?? [],
     profileIndustries: profile?.industries ?? [],
     jobFunction: formatRoles(profile?.jobFunction ?? []),
@@ -266,8 +294,120 @@ export const jobServiceWeb = {
     await storage.updateSavedSearchSeen(id, ids);
   },
 
-  // ---- Resume (analysis is pure; import is a file dialog → later phase) ----
+  // ---- Resumes (multiple; text collated into one profile picture) ----
   getResume: (): Promise<Resume | null> => storage.getResume(),
+  listResumes: (): Promise<Resume[]> => storage.listResumes(),
+  deleteResume: (id: number): Promise<void> => storage.deleteResume(id),
+
+  // Read across ALL resumes and SUGGEST profile fields — personal details,
+  // education, work experience, skills, and target job functions. Opt-in and
+  // non-destructive: it returns suggestions the user reviews and confirms; it
+  // never writes to the profile itself, and the truth gate still governs
+  // anything the AI later uses. Honest by design (extract only, never invent).
+  async suggestProfileFromResumes(): Promise<ProfileSuggestion> {
+    const empty: ProfileSuggestion = {
+      ok: false,
+      fullName: "",
+      location: "",
+      skills: [],
+      jobFunctions: [],
+      education: [],
+      workExperience: [],
+    };
+    const cfg = await storage.getAiConfig();
+    if (cfg.provider === "none") {
+      return { ...empty, error: "Configure an AI provider in Settings to use suggestions." };
+    }
+    const combined = await storage.combinedResumeText();
+    if (!combined.trim()) {
+      return { ...empty, error: "Import at least one resume first." };
+    }
+    const system =
+      "You extract a candidate's profile from their resume text. Use ONLY what " +
+      "is clearly stated — never invent or infer details not in the text. " +
+      "Respond with STRICT JSON only, no prose, in this exact shape: " +
+      '{"fullName":"","location":"","skills":["..."],"jobFunctions":["..."],' +
+      '"education":[{"school":"","degree":"","startDate":"","endDate":""}],' +
+      '"workExperience":[{"company":"","title":"","startDate":"","endDate":"","description":""}]}. ' +
+      "fullName/location only if clearly present (else empty string). Skills are " +
+      "short keywords; jobFunctions are role titles (max 6). Dates as written " +
+      "(empty endDate means current). Omit anything not in the text.";
+    const user = `Resume text (may be several resumes combined):\n${combined.slice(0, 10000)}`;
+    const result = await chat({ provider: cfg.provider, model: cfg.model, baseUrl: cfg.baseUrl, system, user });
+    if (!result.ok) {
+      return { ...empty, error: result.text || "The AI request failed." };
+    }
+    try {
+      const start = result.text.indexOf("{");
+      const end = result.text.lastIndexOf("}");
+      if (start === -1 || end === -1) throw new Error("no json");
+      const obj = JSON.parse(result.text.slice(start, end + 1));
+      const strArr = (v: unknown): string[] =>
+        Array.isArray(v)
+          ? v.filter((x: unknown): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean)
+          : [];
+      const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+      const education = Array.isArray(obj.education)
+        ? obj.education
+            .map((e: Record<string, unknown>) => ({
+              school: str(e?.school),
+              degree: str(e?.degree),
+              startDate: str(e?.startDate),
+              endDate: str(e?.endDate),
+            }))
+            .filter((e: { school: string }) => e.school)
+        : [];
+      const workExperience = Array.isArray(obj.workExperience)
+        ? obj.workExperience
+            .map((w: Record<string, unknown>) => ({
+              company: str(w?.company),
+              title: str(w?.title),
+              startDate: str(w?.startDate),
+              endDate: str(w?.endDate),
+              description: str(w?.description),
+            }))
+            .filter((w: { company: string; title: string }) => w.company || w.title)
+        : [];
+      // De-dupe within the suggestion (several resumes repeat the same school,
+      // job, skill). Case-insensitive on identifying fields.
+      const dedupeStr = (arr: string[]) => {
+        const seen = new Set<string>();
+        return arr.filter((x) => {
+          const k = x.toLowerCase();
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+      };
+      const dedupeBy = <T,>(arr: T[], keyOf: (x: T) => string) => {
+        const seen = new Set<string>();
+        return arr.filter((x) => {
+          const k = keyOf(x);
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+      };
+      const skills = dedupeStr(strArr(obj.skills));
+      const jobFunctions = dedupeStr(strArr(obj.jobFunctions));
+      const fullName = str(obj.fullName);
+      const location = str(obj.location);
+      if (!fullName && !location && skills.length === 0 && jobFunctions.length === 0 && education.length === 0 && workExperience.length === 0) {
+        return { ...empty, error: "No suggestions could be parsed. Try regenerating." };
+      }
+      return {
+        ok: true,
+        fullName,
+        location,
+        skills,
+        jobFunctions,
+        education: dedupeBy(education, (e) => `${e.school.toLowerCase()}|${e.degree.toLowerCase()}`),
+        workExperience: dedupeBy(workExperience, (w) => `${w.company.toLowerCase()}|${w.title.toLowerCase()}`),
+      };
+    } catch {
+      return { ...empty, error: "Couldn't parse the AI response. Try regenerating." };
+    }
+  },
 
   // ---- Contacts (ranking is pure; CSV import via dialog in filesClient) ----
   listContacts: () => storage.listContacts(),
@@ -316,7 +456,7 @@ export const jobServiceWeb = {
 
   // ---- AI documents (truth-gated; ported from the Electron JobService) ----
   async generateCoverLetter(jobId: string, gapFacts?: string[]): Promise<AiResult> {
-    const resume = await storage.getResume();
+    const combined = await storage.combinedResumeText();
     const job = (await storage.listJobs()).find((j) => j.id === jobId);
     const cfg = await storage.getAiConfig();
     if (!job) return { ok: false, usedProvider: cfg.provider, text: "Job not found." };
@@ -330,7 +470,7 @@ export const jobServiceWeb = {
     const user =
       `Job: ${job.title} at ${job.company}\n\n` +
       `Job description:\n${job.description.slice(0, 2000)}\n\n` +
-      `Candidate resume:\n${resume?.text.slice(0, 4000) ?? "(no resume imported)"}\n\n` +
+      `Candidate resume:\n${combined.slice(0, 4000) || "(no resume imported)"}\n\n` +
       (extra.length
         ? `Additional facts the candidate provided (TRUE — you may use these):\n- ${extra.join("\n- ")}\n\n`
         : "") +
@@ -347,15 +487,15 @@ export const jobServiceWeb = {
   },
 
   async tailorResumeWithAi(jobId: string, gapFacts?: string[]): Promise<AiResult> {
-    const resume = await storage.getResume();
+    const combined = await storage.combinedResumeText();
     const job = (await storage.listJobs()).find((j) => j.id === jobId);
     const cfg = await storage.getAiConfig();
     if (!job) return { ok: false, usedProvider: cfg.provider, text: "Job not found." };
-    if (!resume || !resume.text.trim()) {
+    if (!combined.trim()) {
       return {
         ok: false,
         usedProvider: cfg.provider,
-        text: "Import your resume first (Resume tab) — tailoring rewrites your real resume, it won't invent one.",
+        text: "Import a resume first (Resume tab) — tailoring rewrites your real experience, it won't invent one.",
       };
     }
     const profile = await storage.getProfile();
@@ -374,7 +514,7 @@ export const jobServiceWeb = {
     const user =
       `Target job: ${job.title} at ${job.company}\n\n` +
       `Job description:\n${job.description.slice(0, 2500)}\n\n` +
-      `Candidate's current resume:\n${resume.text.slice(0, 5000)}\n\n` +
+      `Candidate's current resume(s):\n${combined.slice(0, 5000)}\n\n` +
       (extra.length
         ? `Additional TRUE facts the candidate provided (you may use these):\n- ${extra.join("\n- ")}\n\n`
         : "") +
@@ -405,7 +545,10 @@ export const jobServiceWeb = {
     if (cfg.provider === "none") {
       return { ...base, error: "No AI provider is configured. Add one in Settings to generate interview prep." };
     }
-    const [profile, resume] = await Promise.all([storage.getProfile(), storage.getResume()]);
+    const [profile, combined] = await Promise.all([
+      storage.getProfile(),
+      storage.combinedResumeText(),
+    ]);
     const system =
       "You are an interview coach. Given a job posting and a candidate's " +
       "resume, produce likely interview questions and honest talking points. " +
@@ -420,7 +563,7 @@ export const jobServiceWeb = {
       `Location/model: ${job.location} (${job.workModel})\n\n` +
       `Job description:\n${job.description.slice(0, 2500)}\n\n` +
       `Candidate target role(s): ${formatRoles(profile?.jobFunction ?? []) || "(unspecified)"}\n` +
-      `Candidate resume:\n${resume?.text.slice(0, 3500) ?? "(no resume imported)"}`;
+      `Candidate resume:\n${combined.slice(0, 3500) || "(no resume imported)"}`;
     const result = await chat({ provider: cfg.provider, model: cfg.model, baseUrl: cfg.baseUrl, system, user });
     if (!result.ok) return { ...base, error: result.text || "The AI request failed." };
     const { parseInterviewJson } = await import("@shared/interviewParse");
@@ -442,7 +585,10 @@ export const jobServiceWeb = {
     const contacts = await storage.listContacts();
     const contact = contacts.find((c) => c.id === contactId);
     if (!contact) return { ok: false, usedProvider: cfg.provider, text: "Contact not found." };
-    const [profile, resume] = await Promise.all([storage.getProfile(), storage.getResume()]);
+    const [profile, combined] = await Promise.all([
+      storage.getProfile(),
+      storage.combinedResumeText(),
+    ]);
     const { displayName } = await import("@shared/contacts");
     const name = displayName(contact);
     const system =
@@ -457,7 +603,7 @@ export const jobServiceWeb = {
       (contact.company ? ` at ${contact.company}` : "") +
       `.\n\n` +
       `Sender's target role(s): ${formatRoles(profile?.jobFunction ?? []) || "(unspecified)"}\n` +
-      `Sender's resume:\n${resume?.text.slice(0, 2500) ?? "(no resume imported)"}\n\n` +
+      `Sender's resume:\n${combined.slice(0, 2500) || "(no resume imported)"}\n\n` +
       "Write a short outreach message asking to connect about opportunities, referencing only truthful details about the sender.";
     const result = await chat({ provider: cfg.provider, model: cfg.model, baseUrl: cfg.baseUrl, system, user });
     if (result.ok && result.text) {
@@ -477,7 +623,7 @@ export const jobServiceWeb = {
 
   async askAssistant(question: string): Promise<AiResult> {
     const cfg = await storage.getAiConfig();
-    const resume = await storage.getResume();
+    const combined = await storage.combinedResumeText();
     const jobs = (await buildJobsWithMatch()).slice(0, 30);
     const context = jobs
       .map((j) => `- ${j.job.title} @ ${j.job.company} (${j.match?.percent ?? "?"}% match)`)
@@ -487,7 +633,7 @@ export const jobServiceWeb = {
       "and resume. If something is not in the context, say so. Never invent facts.";
     const user =
       `My jobs:\n${context}\n\n` +
-      `My resume:\n${resume?.text.slice(0, 3000) ?? "(none)"}\n\n` +
+      `My resume:\n${combined.slice(0, 3000) || "(none)"}\n\n` +
       `Question: ${question}`;
     const result = await chat({ provider: cfg.provider, model: cfg.model, baseUrl: cfg.baseUrl, system, user });
     if (result.ok && result.text) {

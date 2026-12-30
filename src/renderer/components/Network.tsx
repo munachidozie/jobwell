@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AiResult } from "@shared/types";
 import type { Contact, RankedContact } from "@shared/contacts";
 import { displayName } from "@shared/contacts";
+import { openExternal } from "../bridge/openExternal";
 
 // Nudge the user to refresh their connections export after this many days.
 const REIMPORT_AFTER_DAYS = 60;
@@ -255,8 +256,10 @@ export function Network() {
                     {contact.profileUrl ? (
                       <a
                         href={contact.profileUrl}
-                        target="_blank"
-                        rel="noreferrer"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openExternal(contact.profileUrl);
+                        }}
                       >
                         {displayName(contact)}
                       </a>

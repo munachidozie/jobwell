@@ -36,6 +36,10 @@ describe("SqliteStorage basics", () => {
       baseCountry: "nigeria",
       workAuthorizations: [],
       supplementaryFacts: ["Led a migration to TypeScript."],
+      fullName: "",
+      linkedinUrl: "",
+      education: [],
+      workExperience: [],
     });
     const p = await s.getProfile();
     expect(p?.level).toBe("senior");
@@ -58,6 +62,10 @@ describe("SqliteStorage basics", () => {
       baseCountry: "",
       workAuthorizations: [],
       supplementaryFacts: [],
+      fullName: "",
+      linkedinUrl: "",
+      education: [],
+      workExperience: [],
     });
     // Overwrite the column with a raw legacy value, bypassing saveProfile.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -78,6 +86,10 @@ describe("SqliteStorage basics", () => {
       baseCountry: "nigeria",
       workAuthorizations: [],
       supplementaryFacts: [],
+      fullName: "",
+      linkedinUrl: "",
+      education: [],
+      workExperience: [],
     });
 
     // Add two facts by rewriting the profile (mirrors JobService.addSupplementaryFact).
@@ -249,6 +261,10 @@ describe("export / import round-trip (the 'never start over' guarantee)", () => 
       baseCountry: "germany",
       workAuthorizations: ["eu"],
       supplementaryFacts: [],
+      fullName: "",
+      linkedinUrl: "",
+      education: [],
+      workExperience: [],
     });
     await a.upsertJobs([job("a"), job("b")]);
     await a.setApplicationStatus("a", "Interviewing", "round 2");

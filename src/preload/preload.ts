@@ -55,6 +55,10 @@ const api: JobWellApi = {
     ipcRenderer.invoke("savedSearch:markSeen", id),
   importResume: () => ipcRenderer.invoke("resume:import"),
   getResume: () => ipcRenderer.invoke("resume:get"),
+  listResumes: () => ipcRenderer.invoke("resume:list"),
+  deleteResume: (id: number) => ipcRenderer.invoke("resume:delete", id),
+  suggestProfileFromResumes: () => ipcRenderer.invoke("resume:suggestProfile"),
+  importLinkedInProfile: () => ipcRenderer.invoke("resume:importLinkedIn"),
   analyzeResume: () => ipcRenderer.invoke("resume:analyze"),
   tailorForJob: (jobId: string) => ipcRenderer.invoke("resume:tailor", jobId),
   importContacts: (mode: "replace" | "merge") =>

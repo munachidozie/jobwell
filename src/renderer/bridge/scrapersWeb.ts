@@ -37,6 +37,12 @@ const PROVIDER_HOST: Record<string, string> = {
   recruitee: "https://recruitee.com",
   remoteok: "https://remoteok.com",
   remotive: "https://remotive.com",
+  himalayas: "https://himalayas.app",
+  arbeitnow: "https://www.arbeitnow.com",
+  weworkremotely: "https://weworkremotely.com",
+  jobicy: "https://jobicy.com",
+  workingnomads: "https://www.workingnomads.com",
+  nodesk: "https://nodesk.co",
 };
 
 const now = () => new Date().toISOString();
@@ -225,6 +231,213 @@ async function fetchRemotive(): Promise<Job[]> {
   });
 }
 
+// Unix seconds or ms → ISO, tolerant of strings and already-ISO values.
+function toIso(v: unknown): string | null {
+  if (v == null) return null;
+  if (typeof v === "number") {
+    const ms = v < 1e12 ? v * 1000 : v; // seconds vs ms
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
+  const d = new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+// himalayas.app — free JSON, no key. `guid` is the public posting URL. Carries
+// explicit location restrictions (useful for eligibility) and salary.
+async function fetchHimalayas(): Promise<Job[]> {
+  const res = await httpGet("https://himalayas.app/jobs/api?limit=100");
+  if (!res.ok) throw new Error(`Himalayas: HTTP ${res.status}`);
+  const data = res.json() as { jobs?: any[] };
+  const t = now();
+  return (data.jobs ?? []).map((j) => {
+    const restrictions: string[] = Array.isArray(j.locationRestrictions)
+      ? j.locationRestrictions
+      : [];
+    const place = restrictions.length ? restrictions.join(", ") : "Worldwide";
+    const location = remoteLocation(place);
+    return {
+      id: `himalayas:feed:${j.guid ?? j.applicationLink ?? j.title}`,
+      provider: "himalayas",
+      board: "feed",
+      company: j.companyName ?? "Unknown",
+      title: j.title,
+      location,
+      workModel: "remote",
+      url: j.guid ?? j.applicationLink ?? "https://himalayas.app/jobs",
+      postedAt: toIso(j.pubDate),
+      description: j.description ? stripHtml(j.description) : (j.excerpt ?? ""),
+      fetchedAt: t,
+    } as Job;
+  });
+}
+
+// arbeitnow.com — free JSON, EU-heavy, often tags visa-sponsorship roles.
+// `remote` is a boolean; non-remote roles carry a real location.
+async function fetchArbeitnow(): Promise<Job[]> {
+  const res = await httpGet("https://www.arbeitnow.com/api/job-board-api");
+  if (!res.ok) throw new Error(`Arbeitnow: HTTP ${res.status}`);
+  const data = res.json() as { data?: any[] };
+  const t = now();
+  return (data.data ?? []).map((j) => {
+    const place = (j.location ?? "").trim();
+    const location = j.remote ? remoteLocation(place) : place;
+    const tags = Array.isArray(j.tags) ? j.tags.join(", ") : "";
+    return {
+      id: `arbeitnow:feed:${j.slug}`,
+      provider: "arbeitnow",
+      board: "feed",
+      company: j.company_name ?? "Unknown",
+      title: j.title,
+      location,
+      workModel: j.remote ? "remote" : inferWorkModel(location),
+      url: j.url,
+      postedAt: toIso(j.created_at),
+      description: `${tags ? tags + ". " : ""}${j.description ? stripHtml(j.description) : ""}`.trim(),
+      fetchedAt: t,
+    } as Job;
+  });
+}
+
+// jobicy.com — free JSON remote feed. Their terms ask that links point to the
+// original posting URL, which the feed opens externally to `url`.
+async function fetchJobicy(): Promise<Job[]> {
+  const res = await httpGet("https://jobicy.com/api/v2/remote-jobs?count=100");
+  if (!res.ok) throw new Error(`Jobicy: HTTP ${res.status}`);
+  const data = res.json() as { jobs?: any[] };
+  const t = now();
+  return (data.jobs ?? []).map((j) => {
+    const location = remoteLocation(j.jobGeo);
+    const industry = Array.isArray(j.jobIndustry) ? j.jobIndustry.join(", ") : "";
+    const body = j.jobDescription ?? j.jobExcerpt ?? "";
+    return {
+      id: `jobicy:feed:${j.id}`,
+      provider: "jobicy",
+      board: "feed",
+      company: j.companyName ?? "Unknown",
+      title: j.jobTitle,
+      location,
+      workModel: "remote",
+      url: j.url,
+      postedAt: toIso(j.pubDate),
+      description: `${industry ? industry + ". " : ""}${body ? stripHtml(body) : ""}`.trim(),
+      fetchedAt: t,
+    } as Job;
+  });
+}
+
+// Pull the first capture group of a tag (handles optional CDATA), or "".
+function rssTag(item: string, tag: string): string {
+  const m = item.match(
+    new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, "i"),
+  );
+  return m ? m[1].trim() : "";
+}
+
+// weworkremotely.com — public RSS (no JSON API). WWR asks only that links
+// attribute back to WWR, which the feed does by linking to each item's URL.
+// Titles arrive as "Company: Position"; split when that pattern holds.
+async function fetchWeWorkRemotely(): Promise<Job[]> {
+  const res = await httpGet("https://weworkremotely.com/remote-jobs.rss");
+  if (!res.ok) throw new Error(`We Work Remotely: HTTP ${res.status}`);
+  const xml = res.text();
+  const t = now();
+  const items = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
+  return items.map((item, i) => {
+    const rawTitle = stripHtml(rssTag(item, "title"));
+    const link = rssTag(item, "link");
+    const region = stripHtml(rssTag(item, "region"));
+    const category = stripHtml(rssTag(item, "category"));
+    const pub = rssTag(item, "pubDate");
+    const desc = stripHtml(rssTag(item, "description"));
+    // "Company: Position" → split; otherwise company unknown.
+    let company = "Unknown";
+    let title = rawTitle;
+    const colon = rawTitle.indexOf(":");
+    if (colon > 0 && colon < rawTitle.length - 1) {
+      company = rawTitle.slice(0, colon).trim();
+      title = rawTitle.slice(colon + 1).trim();
+    }
+    const guidTail = link || rawTitle || String(i);
+    return {
+      id: `weworkremotely:feed:${guidTail}`,
+      provider: "weworkremotely",
+      board: "feed",
+      company,
+      title,
+      location: remoteLocation(region),
+      workModel: "remote",
+      url: link,
+      postedAt: toIso(pub),
+      description: `${category ? category + ". " : ""}${desc}`.trim(),
+      fetchedAt: t,
+    } as Job;
+  });
+}
+
+// workingnomads.com — free public JSON (no key). Flat array; `location` is a
+// free-text region ("Anywhere", a country, or ""). Job URL is the WN redirect.
+async function fetchWorkingNomads(): Promise<Job[]> {
+  const res = await httpGet("https://www.workingnomads.com/api/exposed_jobs/");
+  if (!res.ok) throw new Error(`Working Nomads: HTTP ${res.status}`);
+  const data = res.json() as any[];
+  const t = now();
+  return (data ?? []).map((j) => {
+    const location = remoteLocation(j.location);
+    const category = (j.category_name ?? "").trim();
+    return {
+      id: `workingnomads:feed:${j.url}`,
+      provider: "workingnomads",
+      board: "feed",
+      company: j.company_name ?? "Unknown",
+      title: j.title,
+      location,
+      workModel: "remote",
+      url: j.url,
+      postedAt: toIso(j.pub_date),
+      description: `${category ? category + ". " : ""}${j.description ? stripHtml(j.description) : ""}`.trim(),
+      fetchedAt: t,
+    } as Job;
+  });
+}
+
+// nodesk.co — public RSS. Titles arrive as "Position at Company"; split on the
+// last " at " so company names containing " at " stay intact. Attribution is
+// satisfied by linking to each item's NoDesk URL.
+async function fetchNoDesk(): Promise<Job[]> {
+  const res = await httpGet("https://nodesk.co/remote-jobs/index.xml");
+  if (!res.ok) throw new Error(`NoDesk: HTTP ${res.status}`);
+  const xml = res.text();
+  const t = now();
+  const items = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
+  return items.map((item, i) => {
+    const rawTitle = stripHtml(rssTag(item, "title"));
+    const link = rssTag(item, "link") || rssTag(item, "guid");
+    const pub = rssTag(item, "pubDate");
+    const desc = stripHtml(rssTag(item, "description"));
+    let company = "Unknown";
+    let title = rawTitle;
+    const at = rawTitle.lastIndexOf(" at ");
+    if (at > 0) {
+      title = rawTitle.slice(0, at).trim();
+      company = rawTitle.slice(at + 4).trim();
+    }
+    return {
+      id: `nodesk:feed:${link || rawTitle || String(i)}`,
+      provider: "nodesk",
+      board: "feed",
+      company,
+      title,
+      location: "Remote - Worldwide",
+      workModel: "remote",
+      url: link,
+      postedAt: toIso(pub),
+      description: desc,
+      fetchedAt: t,
+    } as Job;
+  });
+}
+
 async function fetchBoard(ref: BoardRef): Promise<Job[]> {
   const origin = PROVIDER_HOST[ref.provider];
   if (origin) {
@@ -242,6 +455,12 @@ async function fetchBoard(ref: BoardRef): Promise<Job[]> {
     case "recruitee": return fetchRecruitee(ref.board);
     case "remoteok": return fetchRemoteOk();
     case "remotive": return fetchRemotive();
+    case "himalayas": return fetchHimalayas();
+    case "arbeitnow": return fetchArbeitnow();
+    case "weworkremotely": return fetchWeWorkRemotely();
+    case "jobicy": return fetchJobicy();
+    case "workingnomads": return fetchWorkingNomads();
+    case "nodesk": return fetchNoDesk();
     default: return [];
   }
 }

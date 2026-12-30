@@ -87,6 +87,18 @@ export class TauriStorage implements Storage {
   async saveResume(fileName: string, text: string): Promise<Resume> {
     return invoke<Resume>("save_resume", { fileName, text });
   }
+  // Multiple-resume support.
+  async listResumes(): Promise<Resume[]> {
+    return invoke<Resume[]>("list_resumes");
+  }
+  async deleteResume(id: number): Promise<void> {
+    await invoke("delete_resume", { id });
+  }
+  // The combined text of ALL resumes — the collated profile picture used by the
+  // truth gate, cover letters, matching, and the assistant.
+  async combinedResumeText(): Promise<string> {
+    return invoke<string>("combined_resume_text");
+  }
 
   async getAiConfig(): Promise<AiConfigRow> {
     return invoke<AiConfigRow>("get_ai_config");

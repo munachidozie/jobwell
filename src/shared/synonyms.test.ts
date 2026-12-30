@@ -25,6 +25,17 @@ describe("relatedTerms", () => {
   it("returns just the term itself when unknown", () => {
     expect(relatedTerms("widgetry")).toEqual(["widgetry"]);
   });
+  it("relates a field anchor to its family's title tokens", () => {
+    expect(relatedTerms("cybersecurity")).toContain("soc");
+    expect(relatedTerms("cybersecurity")).toContain("ciso");
+    expect(relatedTerms("cybersecurity")).toContain("pentester");
+  });
+  it("unions across groups a term belongs to (cloud security)", () => {
+    const r = relatedTerms("cloud security");
+    // Appears in both cloud and cybersecurity families.
+    expect(r).toContain("cloud");
+    expect(r).toContain("security");
+  });
 });
 
 describe("mentionsRelated", () => {
@@ -51,6 +62,12 @@ describe("roleSimilarity", () => {
   });
   it("is zero for unrelated roles", () => {
     expect(roleSimilarity("Software Engineer", "Warehouse Associate")).toBe(0);
+  });
+  it("matches a field to related titles in the same family", () => {
+    // Typing the field surfaces specific titles within it.
+    expect(roleSimilarity("Cybersecurity", "SOC Analyst")).toBeGreaterThan(0);
+    expect(roleSimilarity("Cybersecurity", "Penetration Tester")).toBeGreaterThan(0);
+    expect(roleSimilarity("Cybersecurity", "CISO")).toBeGreaterThan(0);
   });
   it("is deterministic", () => {
     expect(roleSimilarity("Data Scientist", "Senior Data Scientist")).toBe(

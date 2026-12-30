@@ -13,6 +13,10 @@ const profile: Profile = {
   baseCountry: "nigeria",
   workAuthorizations: [],
   supplementaryFacts: [],
+  fullName: "",
+  linkedinUrl: "",
+  education: [],
+  workExperience: [],
 };
 
 function job(overrides: Partial<Job>): Job {
