@@ -9,6 +9,7 @@ mod commands;
 mod crypto_backup;
 mod db;
 mod http;
+mod resume;
 mod storage;
 mod sync;
 
@@ -26,6 +27,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Store the DB under the OS app-data dir (e.g. %APPDATA%/com.jobwell.app).
             let dir = app
@@ -56,7 +58,10 @@ pub fn run() {
             commands::delete_saved_search,
             commands::update_saved_search_seen,
             commands::get_resume,
+            commands::list_resumes,
             commands::save_resume,
+            commands::delete_resume,
+            commands::combined_resume_text,
             commands::get_ai_config,
             commands::save_ai_config,
             commands::list_job_sources,
@@ -86,6 +91,7 @@ pub fn run() {
             commands::sync_store_passphrase,
             commands::sync_get_passphrase,
             commands::sync_clear_passphrase,
+            commands::extract_resume_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running JobWell");

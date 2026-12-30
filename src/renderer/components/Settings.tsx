@@ -105,6 +105,21 @@ export function Settings() {
     setTimeout(() => setSaved(""), 2000);
   }
 
+  // Remove the stored API key from the OS vault (explicit empty string clears
+  // it), keeping the provider/model/baseUrl as-is.
+  async function removeKey() {
+    const next = await window.jobwell.setAiConfig({
+      provider,
+      model: model || undefined,
+      baseUrl: baseUrl || undefined,
+      apiKey: "",
+    });
+    setCfg(next);
+    setApiKey("");
+    setSaved("API key removed.");
+    setTimeout(() => setSaved(""), 2000);
+  }
+
   return (
     <div className="form">
       <h2>AI settings</h2>
@@ -188,6 +203,11 @@ export function Settings() {
         <button className="primary" onClick={save}>
           Save settings
         </button>
+        {current?.needsKey && cfg?.hasKey && (
+          <button className="ghost" onClick={removeKey}>
+            Remove key
+          </button>
+        )}
         <span className="hint">{saved}</span>
       </div>
 

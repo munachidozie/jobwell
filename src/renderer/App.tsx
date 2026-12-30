@@ -206,11 +206,15 @@ export function App() {
         )}
         {tab === "tracker" && <Tracker jobs={jobs} onReload={load} />}
         {tab === "analytics" && <Analytics jobs={jobs} />}
-        {tab === "resume" && <ResumePanel />}
+        {tab === "resume" && <ResumePanel onProfileChanged={load} />}
         {tab === "network" && <Network />}
         {tab === "sources" && <Sources onChanged={() => setStatus("Sources updated. Refresh jobs to apply.")} />}
         {tab === "profile" && (
           <ProfileForm
+            // Remount when the stored profile changes (e.g. after "Apply to
+            // profile" in the Resume tab) so the form shows the latest data
+            // rather than its initial mounted state.
+            key={JSON.stringify(profile)}
             profile={profile}
             onSaved={async () => {
               await load();

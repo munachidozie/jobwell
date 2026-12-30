@@ -93,6 +93,10 @@ pub fn get_profile(conn: &Connection) -> R<Value> {
                 "baseCountry": r.get::<_, String>("baseCountry").unwrap_or_default(),
                 "workAuthorizations": parse_json_array(&r.get::<_, String>("workAuthorizations").unwrap_or_default()),
                 "supplementaryFacts": parse_json_array(&r.get::<_, String>("supplementaryFacts").unwrap_or_default()),
+                "fullName": r.get::<_, String>("fullName").unwrap_or_default(),
+                "linkedinUrl": r.get::<_, String>("linkedinUrl").unwrap_or_default(),
+                "education": parse_json_array(&r.get::<_, String>("education").unwrap_or_default()),
+                "workExperience": parse_json_array(&r.get::<_, String>("workExperience").unwrap_or_default()),
             }))
         })
         .optional()
@@ -106,12 +110,15 @@ pub fn save_profile(conn: &Connection, p: &Value) -> R<Value> {
     let industries = serde_json::to_string(p.get("industries").unwrap_or(&json!([]))).map_err(err)?;
     let work_auth = serde_json::to_string(p.get("workAuthorizations").unwrap_or(&json!([]))).map_err(err)?;
     let supp = serde_json::to_string(p.get("supplementaryFacts").unwrap_or(&json!([]))).map_err(err)?;
+    let education = serde_json::to_string(p.get("education").unwrap_or(&json!([]))).map_err(err)?;
+    let work_exp = serde_json::to_string(p.get("workExperience").unwrap_or(&json!([]))).map_err(err)?;
     conn.execute(
-        "INSERT INTO profile (id, jobFunction, level, location, skills, industries, yearsExperience, baseCountry, workAuthorizations, supplementaryFacts)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO profile (id, jobFunction, level, location, skills, industries, yearsExperience, baseCountry, workAuthorizations, supplementaryFacts, fullName, linkedinUrl, education, workExperience)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(id) DO UPDATE SET
            jobFunction=?1, level=?2, location=?3, skills=?4, industries=?5,
-           yearsExperience=?6, baseCountry=?7, workAuthorizations=?8, supplementaryFacts=?9",
+           yearsExperience=?6, baseCountry=?7, workAuthorizations=?8, supplementaryFacts=?9,
+           fullName=?10, linkedinUrl=?11, education=?12, workExperience=?13",
         params![
             job_function,
             as_str(p, "level"),
@@ -122,6 +129,10 @@ pub fn save_profile(conn: &Connection, p: &Value) -> R<Value> {
             as_str(p, "baseCountry"),
             work_auth,
             supp,
+            as_str(p, "fullName"),
+            as_str(p, "linkedinUrl"),
+            education,
+            work_exp,
         ],
     )
     .map_err(err)?;
@@ -369,32 +380,73 @@ pub fn update_saved_search_seen(conn: &Connection, id: i64, job_ids: &Value) -> 
     Ok(())
 }
 
-// ---- Resume -----------------------------------------------------------
+// ---- Resumes (multiple; text pooled into one profile picture) ---------
 
+fn row_to_resume(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": r.get::<_, i64>("id")?,
+        "fileName": r.get::<_, String>("fileName")?,
+        "text": r.get::<_, String>("text")?,
+        "importedAt": r.get::<_, String>("importedAt")?,
+    }))
+}
+
+pub fn list_resumes(conn: &Connection) -> R<Value> {
+    let mut stmt = conn
+        .prepare("SELECT * FROM resumes ORDER BY importedAt DESC, id DESC")
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([], |r| row_to_resume(r))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(Value::Array(rows))
+}
+
+// Back-compat: the single "resume" the rest of the app reads is now the most
+// recently imported one. Returns null when none exist.
 pub fn get_resume(conn: &Connection) -> R<Value> {
     let row = conn
-        .query_row("SELECT * FROM resume WHERE id = 1", [], |r| {
-            Ok(json!({
-                "id": 1,
-                "fileName": r.get::<_, String>("fileName")?,
-                "text": r.get::<_, String>("text")?,
-                "importedAt": r.get::<_, String>("importedAt")?,
-            }))
-        })
+        .query_row(
+            "SELECT * FROM resumes ORDER BY importedAt DESC, id DESC LIMIT 1",
+            [],
+            |r| row_to_resume(r),
+        )
         .optional()
         .map_err(err)?;
     Ok(row.unwrap_or(Value::Null))
 }
 
-pub fn save_resume(conn: &Connection, file_name: &str, text: &str) -> R<Value> {
+// Add a resume to the library. Returns the created row.
+pub fn add_resume(conn: &Connection, file_name: &str, text: &str) -> R<Value> {
     let imported_at = now_iso();
     conn.execute(
-        "INSERT INTO resume (id, fileName, text, importedAt) VALUES (1, ?1, ?2, ?3)
-         ON CONFLICT(id) DO UPDATE SET fileName=?1, text=?2, importedAt=?3",
+        "INSERT INTO resumes (fileName, text, importedAt) VALUES (?1, ?2, ?3)",
         params![file_name, text, imported_at],
     )
     .map_err(err)?;
-    Ok(json!({ "id": 1, "fileName": file_name, "text": text, "importedAt": imported_at }))
+    let id = conn.last_insert_rowid();
+    Ok(json!({ "id": id, "fileName": file_name, "text": text, "importedAt": imported_at }))
+}
+
+pub fn delete_resume(conn: &Connection, id: i64) -> R<()> {
+    conn.execute("DELETE FROM resumes WHERE id = ?1", params![id])
+        .map_err(err)?;
+    Ok(())
+}
+
+// The combined text of ALL resumes, separated by blank lines. This is the
+// "collated profile" the truth gate / cover letters / matching read from.
+pub fn combined_resume_text(conn: &Connection) -> R<String> {
+    let mut stmt = conn
+        .prepare("SELECT text FROM resumes ORDER BY importedAt, id")
+        .map_err(err)?;
+    let texts = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(texts.join("\n\n"))
 }
 
 // ---- AI config --------------------------------------------------------
@@ -633,6 +685,7 @@ pub fn wipe_all(conn: &Connection) -> R<()> {
         "applications",
         "status_history",
         "saved_searches",
+        "resumes",
         "resume",
         "ai_config",
         "job_sources",
@@ -774,5 +827,55 @@ mod tests {
         let list = list_saved_searches(&c).unwrap();
         assert_eq!(list.as_array().unwrap().len(), 1);
         assert_eq!(list[0]["filter"]["text"], "typescript");
+    }
+
+    #[test]
+    fn structured_profile_roundtrip() {
+        let c = db::open_in_memory().unwrap();
+        let p = json!({
+            "jobFunction": ["Security Engineer"],
+            "level": "mid", "location": "Lagos", "skills": ["sql"],
+            "industries": [], "yearsExperience": 4, "baseCountry": "nigeria",
+            "workAuthorizations": [], "supplementaryFacts": [],
+            "fullName": "Munachi U.",
+            "linkedinUrl": "https://www.linkedin.com/in/muna",
+            "education": [{"school":"Ahmadu Bello University","degree":"B.Sc. CS","startDate":"2019","endDate":""}],
+            "workExperience": [{"company":"Parkway","title":"IT Support Specialist","startDate":"2022-10","endDate":"2024-07","description":"Supported staff."}]
+        });
+        let saved = save_profile(&c, &p).unwrap();
+        assert_eq!(saved["fullName"], "Munachi U.");
+        assert_eq!(saved["linkedinUrl"], "https://www.linkedin.com/in/muna");
+        assert_eq!(saved["education"][0]["school"], "Ahmadu Bello University");
+        assert_eq!(saved["workExperience"][0]["title"], "IT Support Specialist");
+
+        // Re-read is identical.
+        let got = get_profile(&c).unwrap();
+        assert_eq!(got["education"].as_array().unwrap().len(), 1);
+        assert_eq!(got["workExperience"][0]["company"], "Parkway");
+    }
+
+    #[test]
+    fn multiple_resumes_pool_and_delete() {
+        let c = db::open_in_memory().unwrap();
+        assert!(get_resume(&c).unwrap().is_null());
+        assert_eq!(combined_resume_text(&c).unwrap(), "");
+
+        let a = add_resume(&c, "backend.pdf", "Built Rust services.").unwrap();
+        add_resume(&c, "security.pdf", "SOC analyst at Acme.").unwrap();
+
+        // Both present; combined text pools them.
+        assert_eq!(list_resumes(&c).unwrap().as_array().unwrap().len(), 2);
+        let combined = combined_resume_text(&c).unwrap();
+        assert!(combined.contains("Built Rust services."));
+        assert!(combined.contains("SOC analyst at Acme."));
+
+        // Back-compat get_resume returns the most recent (security.pdf).
+        assert_eq!(get_resume(&c).unwrap()["fileName"], "security.pdf");
+
+        // Delete one; combined reflects it.
+        delete_resume(&c, a["id"].as_i64().unwrap()).unwrap();
+        let after = combined_resume_text(&c).unwrap();
+        assert!(!after.contains("Built Rust services."));
+        assert!(after.contains("SOC analyst at Acme."));
     }
 }

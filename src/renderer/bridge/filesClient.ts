@@ -16,20 +16,52 @@ import { jobServiceWeb } from "./jobServiceWeb";
 
 const storage = new TauriStorage();
 
-// ---- Resume import (text formats for now) ----
+// ---- Resume import (PDF / DOCX / text) ----
+// Text extraction runs in Rust (extract_resume_text), so PDF and Word work in
+// the Tauri webview. The picked file's path is handed to Rust, which dispatches
+// by extension and returns plain text.
 export async function importResume(): Promise<Resume | null> {
   const path = await openDialog({
     title: "Import resume",
     multiple: false,
-    filters: [{ name: "Resume (text)", extensions: ["txt", "md"] }],
+    filters: [{ name: "Resume", extensions: ["pdf", "docx", "txt", "md"] }],
   });
   if (!path || typeof path !== "string") return null;
-  const text = (await readTextFile(path)).trim();
-  const fileName = path.split(/[\\/]/).pop() ?? "resume.txt";
+  const text = (await invoke<string>("extract_resume_text", { path })).trim();
+  const fileName = path.split(/[\\/]/).pop() ?? "resume";
   return storage.saveResume(fileName, text);
 }
 
-// ---- LinkedIn CSV import (dialog → text → shared parser) ----
+// ---- LinkedIn data-export import (Profile/Positions/Education/Skills CSVs) ----
+// LinkedIn gives you a folder of CSVs (Settings → Data Privacy → Get a copy of
+// your data). The user multi-selects the relevant CSVs; we route each by
+// filename and collate into structured profile data for them to confirm.
+export async function importLinkedInProfile(): Promise<
+  import("@shared/linkedinProfile").LinkedInProfileData | null
+> {
+  const picked = await openDialog({
+    title: "Import LinkedIn export CSVs (Profile, Positions, Education, Skills)",
+    multiple: true,
+    filters: [{ name: "CSV", extensions: ["csv"] }],
+  });
+  if (!picked) return null;
+  const paths = Array.isArray(picked) ? picked : [picked];
+  if (paths.length === 0) return null;
+
+  const files: { profile?: string; positions?: string; education?: string; skills?: string } = {};
+  for (const p of paths) {
+    const name = p.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+    const text = await readTextFile(p);
+    if (name.includes("profile")) files.profile = text;
+    else if (name.includes("position")) files.positions = text;
+    else if (name.includes("education")) files.education = text;
+    else if (name.includes("skill")) files.skills = text;
+  }
+  const { collateLinkedInExport } = await import("@shared/linkedinProfile");
+  return collateLinkedInExport(files);
+}
+
+// ---- LinkedIn connections CSV import (dialog → text → shared parser) ----
 export async function importContacts(
   mode: "replace" | "merge",
 ): Promise<(import("@shared/contacts").ContactImportResult & { stored: number }) | null> {

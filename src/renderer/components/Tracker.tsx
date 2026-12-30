@@ -4,6 +4,7 @@ import type {
   InterviewPrep,
   JobWithMatch,
 } from "@shared/types";
+import { openExternal } from "../bridge/openExternal";
 
 const STATUSES: ApplicationStatus[] = [
   "Applied",
@@ -128,7 +129,13 @@ export function Tracker({
                  <div className="row">
                   <div>
                     <h3>
-                      <a href={job.url} target="_blank" rel="noreferrer">
+                      <a
+                        href={job.url}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openExternal(job.url);
+                        }}
+                      >
                         {job.title}
                       </a>
                     </h3>

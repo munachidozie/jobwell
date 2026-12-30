@@ -7,6 +7,12 @@ import { isFeedProvider } from "@shared/types";
 const PROVIDERS: { value: BoardProvider; label: string; hint: string }[] = [
   { value: "remoteok", label: "RemoteOK (feed)", hint: "Global remote jobs. No slug needed." },
   { value: "remotive", label: "Remotive (feed)", hint: "Global remote jobs. No slug needed." },
+  { value: "himalayas", label: "Himalayas (feed)", hint: "Global remote jobs with location/salary data. No slug needed." },
+  { value: "arbeitnow", label: "Arbeitnow (feed)", hint: "Remote/EU jobs, often flags visa sponsorship. No slug needed." },
+  { value: "weworkremotely", label: "We Work Remotely (feed)", hint: "Large remote board (RSS). No slug needed." },
+  { value: "jobicy", label: "Jobicy (feed)", hint: "Global remote jobs. No slug needed." },
+  { value: "workingnomads", label: "Working Nomads (feed)", hint: "Curated remote jobs. No slug needed." },
+  { value: "nodesk", label: "NoDesk (feed)", hint: "Curated remote jobs. No slug needed." },
   { value: "greenhouse", label: "Greenhouse", hint: "Company slug, e.g. 'stripe' (boards.greenhouse.io/stripe)." },
   { value: "lever", label: "Lever", hint: "Company slug, e.g. 'netflix' (jobs.lever.co/netflix)." },
   { value: "ashby", label: "Ashby", hint: "Company slug, e.g. 'ramp' (jobs.ashbyhq.com/ramp)." },
@@ -18,6 +24,10 @@ const PROVIDERS: { value: BoardProvider; label: string; hint: string }[] = [
     hint: "Add any public RSS/Atom feed or JSON jobs endpoint (https only). Respects robots.txt; blocked hosts are refused.",
   },
 ];
+
+// The global feeds (no slug needed) offered as a multi-select batch, derived
+// from PROVIDERS so there's a single source of truth.
+const FEEDS = PROVIDERS.filter((p) => isFeedProvider(p.value));
 
 export function Sources({ onChanged }: { onChanged: () => void }) {
   const [sources, setSources] = useState<JobSourceDTO[]>([]);
@@ -36,6 +46,9 @@ export function Sources({ onChanged }: { onChanged: () => void }) {
   const [cLocation, setCLocation] = useState("location");
   const [cUrlField, setCUrlField] = useState("url");
   const [cDesc, setCDesc] = useState("description");
+
+  // Multi-select for the ready-to-add global feeds (no slug needed).
+  const [picked, setPicked] = useState<Set<BoardProvider>>(new Set());
 
   async function load() {
     setSources(await window.jobwell.listJobSources());
@@ -117,6 +130,50 @@ export function Sources({ onChanged }: { onChanged: () => void }) {
     setTimeout(() => setMsg(""), 2500);
   }
 
+  // Feeds already in the user's source list (by provider), so we can show them
+  // as checked/disabled rather than offering a duplicate.
+  const existingFeeds = new Set(
+    sources
+      .filter((s) => isFeedProvider(s.provider as BoardProvider))
+      .map((s) => s.provider),
+  );
+
+  function toggleFeed(p: BoardProvider) {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(p)) next.delete(p);
+      else next.add(p);
+      return next;
+    });
+  }
+
+  // Add every selected feed in one go. Already-present feeds are skipped.
+  async function addSelectedFeeds() {
+    const toAdd = FEEDS.filter(
+      (f) => picked.has(f.value) && !existingFeeds.has(f.value),
+    );
+    if (toAdd.length === 0) {
+      setMsg("Select at least one feed that isn't already added.");
+      setTimeout(() => setMsg(""), 2000);
+      return;
+    }
+    setBusy(true);
+    for (const f of toAdd) {
+      await window.jobwell.addJobSource({
+        provider: f.value,
+        board: "feed",
+        label: f.label,
+        enabled: true,
+      });
+    }
+    setBusy(false);
+    setPicked(new Set());
+    setMsg(`Added ${toAdd.length} feed${toAdd.length === 1 ? "" : "s"}.`);
+    await load();
+    onChanged();
+    setTimeout(() => setMsg(""), 2500);
+  }
+
   async function toggle(s: JobSourceDTO) {
     await window.jobwell.addJobSource({
       provider: s.provider,
@@ -138,20 +195,83 @@ export function Sources({ onChanged }: { onChanged: () => void }) {
     <div className="form" style={{ maxWidth: 720 }}>
       <h2>Job sources</h2>
       <p className="hint">
-        These are the boards "Refresh jobs" pulls from. Feeds (RemoteOK,
-        Remotive) return many employers' remote roles with no slug. For a
-        specific company, add its ATS board with the company slug.
+        These are the boards "Refresh jobs" pulls from. Global feeds return many
+        employers' remote roles with no slug — Himalayas and Arbeitnow are
+        especially useful for location/visa-sponsorship info. For a specific
+        company, add its ATS board with the company slug below.
       </p>
 
+      {/* ---- Global feeds: pick several at once ---- */}
       <div className="job" style={{ display: "block" }}>
-        <h3>Add a source</h3>
+        <h3>Add global feeds</h3>
+        <p className="hint">
+          Tick any you want and add them all in one click. No slug needed.
+          Already-added feeds are checked and greyed out.
+        </p>
+        <div className="feed-grid">
+          {FEEDS.map((f) => {
+            const already = existingFeeds.has(f.value);
+            const checked = already || picked.has(f.value);
+            return (
+              <label
+                key={f.value}
+                className="feed-option"
+                title={f.hint}
+                style={already ? { opacity: 0.55 } : undefined}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={already || busy}
+                  onChange={() => toggleFeed(f.value)}
+                />
+                <span>
+                  {f.label.replace(" (feed)", "")}
+                  {already && <span className="badge" style={{ marginLeft: 6 }}>added</span>}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        <div className="row" style={{ gap: 8, marginTop: 8 }}>
+          <button
+            className="primary"
+            onClick={addSelectedFeeds}
+            disabled={busy || picked.size === 0}
+          >
+            {busy ? "Adding…" : `Add selected feed${picked.size === 1 ? "" : "s"}`}
+          </button>
+          <button
+            className="tab"
+            onClick={() =>
+              setPicked(
+                new Set(
+                  FEEDS.filter((f) => !existingFeeds.has(f.value)).map((f) => f.value),
+                ),
+              )
+            }
+            disabled={busy}
+          >
+            Select all
+          </button>
+          {picked.size > 0 && (
+            <button className="tab" onClick={() => setPicked(new Set())} disabled={busy}>
+              Clear
+            </button>
+          )}
+          <span className="hint">{msg}</span>
+        </div>
+      </div>
+
+      <div className="job" style={{ display: "block" }}>
+        <h3>Add a company board or custom source</h3>
         <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
           <select
             className="status-select"
             value={provider}
             onChange={(e) => setProvider(e.target.value as BoardProvider)}
           >
-            {PROVIDERS.map((p) => (
+            {PROVIDERS.filter((p) => !isFeedProvider(p.value)).map((p) => (
               <option key={p.value} value={p.value}>
                 {p.label}
               </option>

@@ -137,7 +137,7 @@ pub fn update_saved_search_seen(state: State<AppState>, id: i64, job_ids: Value)
     storage::update_saved_search_seen(&g, id, &job_ids)
 }
 
-// ---- Resume ----
+// ---- Resumes (multiple) ----
 #[tauri::command]
 pub fn get_resume(state: State<AppState>) -> R<Value> {
     lock_conn!(state, g);
@@ -145,9 +145,28 @@ pub fn get_resume(state: State<AppState>) -> R<Value> {
 }
 
 #[tauri::command]
+pub fn list_resumes(state: State<AppState>) -> R<Value> {
+    lock_conn!(state, g);
+    storage::list_resumes(&g)
+}
+
+// Adds a resume to the library (import flow + the import-all restore path).
+#[tauri::command]
 pub fn save_resume(state: State<AppState>, file_name: String, text: String) -> R<Value> {
     lock_conn!(state, g);
-    storage::save_resume(&g, &file_name, &text)
+    storage::add_resume(&g, &file_name, &text)
+}
+
+#[tauri::command]
+pub fn delete_resume(state: State<AppState>, id: i64) -> R<()> {
+    lock_conn!(state, g);
+    storage::delete_resume(&g, id)
+}
+
+#[tauri::command]
+pub fn combined_resume_text(state: State<AppState>) -> R<String> {
+    lock_conn!(state, g);
+    storage::combined_resume_text(&g)
 }
 
 // ---- AI config ----
@@ -350,4 +369,13 @@ pub fn sync_get_passphrase() -> Option<String> {
 #[tauri::command]
 pub fn sync_clear_passphrase() -> R<()> {
     crate::ai::secret_delete("sync-passphrase")
+}
+
+// ---- Resume text extraction (PDF/DOCX/TXT) ----
+// Runs off the UI thread; PDF parsing can be heavy for large files.
+#[tauri::command]
+pub async fn extract_resume_text(path: String) -> R<String> {
+    tauri::async_runtime::spawn_blocking(move || crate::resume::extract_text(&path))
+        .await
+        .map_err(|e| format!("task join error: {}", e))?
 }

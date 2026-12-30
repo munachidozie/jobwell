@@ -47,16 +47,21 @@ export function createTauriBridge(): JobWellApi {
     deleteSavedSearch: (id) => s.deleteSavedSearch(id),
     markSavedSearchSeen: (id) => s.markSavedSearchSeen(id),
 
-    // ---- Resume (Phase 1: read + analyze) ----
+    // ---- Resumes (multiple; analysis uses the collated text) ----
     getResume: () => s.getResume(),
+    listResumes: () => s.listResumes(),
+    deleteResume: (id) => s.deleteResume(id),
+    suggestProfileFromResumes: () => s.suggestProfileFromResumes(),
+    importLinkedInProfile: () => files.importLinkedInProfile(),
     analyzeResume: async () => {
-      const resume = await s.getResume();
-      if (!resume) return null;
+      // Analyze against the COMBINED text of all resumes.
+      const combined = await invoke<string>("combined_resume_text");
+      if (!combined.trim()) return null;
       const { readability, keywordGap } = await import("@shared/resume");
       const jobs = await s.listJobs();
       const topGaps = jobs
         .map(({ job }) => {
-          const gap = keywordGap(resume.text, job);
+          const gap = keywordGap(combined, job);
           return {
             jobId: job.id,
             title: job.title,
@@ -67,16 +72,16 @@ export function createTauriBridge(): JobWellApi {
         })
         .sort((a, b) => b.coverage - a.coverage)
         .slice(0, 10);
-      return { readability: readability(resume.text), topGaps };
+      return { readability: readability(combined), topGaps };
     },
     tailorForJob: async (jobId) => {
-      const resume = await s.getResume();
-      if (!resume) return null;
+      const combined = await invoke<string>("combined_resume_text");
+      if (!combined.trim()) return null;
       const jobs = await s.listJobs();
       const job = jobs.find((j) => j.job.id === jobId)?.job;
       if (!job) return null;
       const { tailorTruthfully } = await import("@shared/resume");
-      return { ...tailorTruthfully(resume.text, job) };
+      return { ...tailorTruthfully(combined, job) };
     },
 
     // ---- Contacts (Phase 1: list/delete/clear/whoToMessage; import later) ----
