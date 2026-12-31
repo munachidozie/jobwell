@@ -31,6 +31,9 @@ import type {
   AiResult,
   BoardRef,
   InterviewPrep,
+  MockInterviewSetup,
+  MockInterviewStep,
+  MockTurn,
   ProfileSuggestion,
 } from "@shared/types";
 import { TauriStorage } from "./storageClient";
@@ -578,6 +581,134 @@ export const jobServiceWeb = {
       if (!check.ok) truthViolations = check.violations;
     }
     return { ...base, questions: parsed.questions, talkingPoints: parsed.talkingPoints, truthViolations };
+  },
+
+  async mockInterviewTurn(
+    setup: MockInterviewSetup,
+    transcript: MockTurn[],
+  ): Promise<MockInterviewStep> {
+    const cfg = await storage.getAiConfig();
+    const base: MockInterviewStep = {
+      ok: false,
+      done: false,
+      questionNumber: 0,
+      question: "",
+      usedProvider: cfg.provider,
+    };
+    if (cfg.provider === "none") {
+      return {
+        ...base,
+        error:
+          "No AI provider is configured. Add one in Settings to run a mock interview.",
+      };
+    }
+
+    // Context: resume + target, plus the real posting when based on a job.
+    const [profile, combined] = await Promise.all([
+      storage.getProfile(),
+      storage.combinedResumeText(),
+    ]);
+    const job = setup.jobId
+      ? (await storage.listJobs()).find((j) => j.id === setup.jobId)
+      : undefined;
+
+    const total = setup.totalQuestions > 0 ? setup.totalQuestions : 5;
+    // How many questions the interviewer has already asked.
+    const asked = transcript.filter((t) => t.role === "interviewer").length;
+    const answered = transcript.filter((t) => t.role === "candidate").length;
+    const focusLine =
+      setup.focus === "behavioral"
+        ? "Ask behavioral/situational questions (STAR-style)."
+        : setup.focus === "technical"
+          ? "Ask technical questions appropriate to the role."
+          : "Mix behavioral and technical questions.";
+
+    const system =
+      "You are a professional interviewer running a realistic but supportive " +
+      "mock interview. Ask ONE question at a time. On each turn after the " +
+      "first, give one or two sentences of brief, honest feedback on the " +
+      "candidate's last answer, then ask the next question. " +
+      `${focusLine} Plan for ${total} questions total. ` +
+      "When feedback or examples reference the candidate's background, use " +
+      "ONLY facts present in their resume/profile — never invent experience, " +
+      "employers, numbers, or skills. " +
+      "Respond with STRICT JSON only, no prose or markdown. " +
+      "To continue: {\"done\":false,\"question\":\"<optional brief feedback> <the next question>\"}. " +
+      "After the final question has been answered: {\"done\":true,\"summary\":" +
+      "{\"strengths\":[\"...\"],\"improvements\":[\"...\"],\"talkingPoints\":" +
+      "[\"STAR-style point grounded ONLY in the resume\"]}}. " +
+      "Provide 2-4 strengths, 2-4 improvements, and 2-4 talking points in the summary.";
+
+    const transcriptText =
+      transcript.length === 0
+        ? "(no questions asked yet — ask the first question)"
+        : transcript
+            .map(
+              (t) =>
+                `${t.role === "interviewer" ? "Interviewer" : "Candidate"}: ${t.text}`,
+            )
+            .join("\n");
+
+    const user =
+      `Role being interviewed for: ${setup.role}` +
+      (setup.company ? ` at ${setup.company}` : "") +
+      `\nQuestions asked so far: ${asked} of ${total}; answers given: ${answered}.\n` +
+      (job
+        ? `\nJob posting:\n${job.description.slice(0, 2000)}\n`
+        : "") +
+      `\nCandidate target role(s): ${formatRoles(profile?.jobFunction ?? []) || "(unspecified)"}\n` +
+      `Candidate resume:\n${combined.slice(0, 3000) || "(no resume imported)"}\n\n` +
+      `Transcript so far:\n${transcriptText}\n\n` +
+      (asked >= total
+        ? "The candidate has answered the final question. Produce the summary (done=true)."
+        : "Give feedback on the last answer (if any) and ask the next question (done=false).");
+
+    const result = await chat({
+      provider: cfg.provider,
+      model: cfg.model,
+      baseUrl: cfg.baseUrl,
+      system,
+      user,
+    });
+    if (!result.ok) {
+      return { ...base, error: result.text || "The AI request failed." };
+    }
+
+    const { parseMockStep } = await import("@shared/interviewParse");
+    const parsed = parseMockStep(result.text);
+    if (!parsed) {
+      return {
+        ...base,
+        error:
+          "Couldn't parse the AI response. Try sending your answer again.",
+      };
+    }
+
+    // Truth-gate the AI's text (its feedback + talking points) against the
+    // candidate's real resume/profile, same guarantee as cover letters.
+    const sources = await truthSources(setup.jobId);
+    const checkTarget = parsed.done
+      ? [
+          ...(parsed.summary?.strengths ?? []),
+          ...(parsed.summary?.improvements ?? []),
+          ...(parsed.summary?.talkingPoints ?? []),
+        ].join("\n")
+      : parsed.question;
+    let truthViolations: MockInterviewStep["truthViolations"] = [];
+    if (sources && checkTarget.trim()) {
+      const check = checkTruth(checkTarget, sources);
+      if (!check.ok) truthViolations = check.violations;
+    }
+
+    return {
+      ok: true,
+      done: parsed.done,
+      questionNumber: parsed.done ? asked : asked + 1,
+      question: parsed.question,
+      summary: parsed.summary,
+      usedProvider: cfg.provider,
+      truthViolations,
+    };
   },
 
   async draftOutreach(contactId: number): Promise<AiResult> {

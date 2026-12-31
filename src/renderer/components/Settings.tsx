@@ -1,30 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AiConfigPublic, AiProvider } from "@shared/types";
 
-function ExtensionPairing() {
-  const [pairing, setPairing] = useState<{ port: number; token: string } | null>(
-    null,
-  );
-  useEffect(() => {
-    void (async () => setPairing(await window.jobwell.getExtensionPairing()))();
-  }, []);
-  if (!pairing) return null;
-  return (
-    <div className="job" style={{ display: "block", marginTop: 20 }}>
-      <h3>Browser extension pairing</h3>
-      <p className="hint">
-        Load the <code>extension/</code> folder in Chrome (Extensions → Developer
-        mode → Load unpacked), open its popup, and enter these. They reset each
-        time JobWell restarts. The extension fills forms but never submits.
-      </p>
-      <div className="meta">
-        <span className="badge">port: {pairing.port}</span>
-        <span className="badge">token: {pairing.token}</span>
-      </div>
-    </div>
-  );
-}
-
 function Assistant() {
   const [q, setQ] = useState("");
   const [answer, setAnswer] = useState("");
@@ -212,7 +188,6 @@ export function Settings() {
       </div>
 
       <Assistant />
-      <ExtensionPairing />
     </div>
   );
 }

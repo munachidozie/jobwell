@@ -917,3 +917,42 @@ a:hover {
   cursor: pointer;
   accent-color: var(--accent);
 }
+
+/* ---- Mock interview transcript --------------------------------------- */
+.mock-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 460px;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+
+.mock-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.55;
+  max-width: 88%;
+}
+
+.mock-q {
+  background: var(--panel-2);
+  align-self: flex-start;
+}
+
+.mock-a {
+  background: var(--accent-soft);
+  align-self: flex-end;
+}
+
+.mock-who {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
