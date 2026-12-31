@@ -135,6 +135,7 @@ export function createTauriBridge(): JobWellApi {
     generateCoverLetter: (jobId, gapFacts) => s.generateCoverLetter(jobId, gapFacts),
     tailorResumeWithAi: (jobId, gapFacts) => s.tailorResumeWithAi(jobId, gapFacts),
     prepInterview: (jobId) => s.prepInterview(jobId),
+    mockInterviewTurn: (setup, transcript) => s.mockInterviewTurn(setup, transcript),
     askAssistant: (question) => s.askAssistant(question),
     draftOutreach: (contactId) => s.draftOutreach(contactId),
 

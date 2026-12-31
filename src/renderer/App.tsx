@@ -5,6 +5,7 @@ import { dedupeJobs } from "@shared/dedup";
 import { Feed } from "./components/Feed";
 import { AddJobByLink } from "./components/AddJobByLink";
 import { Tracker } from "./components/Tracker";
+import { Interview } from "./components/Interview";
 import { ProfileForm } from "./components/ProfileForm";
 import { FilterBar } from "./components/FilterBar";
 import { SavedSearches } from "./components/SavedSearches";
@@ -18,6 +19,7 @@ import { DataBackup } from "./components/DataBackup";
 type Tab =
   | "feed"
   | "tracker"
+  | "interview"
   | "analytics"
   | "resume"
   | "network"
@@ -108,6 +110,12 @@ export function App() {
             onClick={() => setTab("tracker")}
           >
             Tracker
+          </button>
+          <button
+            className={`tab ${tab === "interview" ? "active" : ""}`}
+            onClick={() => setTab("interview")}
+          >
+            Interview
           </button>
           <button
             className={`tab ${tab === "analytics" ? "active" : ""}`}
@@ -205,6 +213,7 @@ export function App() {
           </>
         )}
         {tab === "tracker" && <Tracker jobs={jobs} onReload={load} />}
+        {tab === "interview" && <Interview jobs={jobs} />}
         {tab === "analytics" && <Analytics jobs={jobs} />}
         {tab === "resume" && <ResumePanel onProfileChanged={load} />}
         {tab === "network" && <Network />}

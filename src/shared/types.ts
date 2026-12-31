@@ -293,6 +293,13 @@ export interface JobWellApi {
   draftOutreach(contactId: number): Promise<AiResult>;
   // Interview prep for a tracked (or any known) job.
   prepInterview(jobId: string): Promise<InterviewPrep | null>;
+  // Drive one turn of an interactive mock interview. The caller passes the
+  // setup and the full transcript so far; the backend returns the next
+  // question, or a final summary when the interview is complete.
+  mockInterviewTurn(
+    setup: MockInterviewSetup,
+    transcript: MockTurn[],
+  ): Promise<MockInterviewStep>;
   generateCoverLetter(jobId: string, gapFacts?: string[]): Promise<AiResult>;
   // Rewrite the user's real resume to fit a job, truth-gated like cover letters.
   tailorResumeWithAi(jobId: string, gapFacts?: string[]): Promise<AiResult>;
@@ -425,6 +432,45 @@ export interface InterviewPrep {
   // Truth-gate findings on the generated content, if any (empty = clean).
   truthViolations?: TruthViolationDTO[];
   // Set when generation failed or no AI is configured; the UI shows it.
+  error?: string;
+}
+
+// ---- Mock interview (interactive practice) ----
+// A single exchange in the running transcript. `interviewer` turns are the
+// questions the AI asked; `candidate` turns are the user's typed answers.
+export interface MockTurn {
+  role: "interviewer" | "candidate";
+  text: string;
+}
+
+// What the user is practicing for. Either a tracked job (jobId set) or a
+// free-text role/company the user typed. `focus` steers the question mix.
+export interface MockInterviewSetup {
+  jobId?: string; // optional: base it on a known job
+  role: string; // e.g. "Backend Engineer" (required)
+  company?: string; // optional, e.g. "a fintech startup"
+  focus: "mixed" | "behavioral" | "technical";
+  totalQuestions: number; // default 5
+}
+
+// One step of the interview, returned by the backend each turn. Exactly one of
+// `question` (keep going) or `summary` (interview finished) is meaningful.
+export interface MockInterviewStep {
+  ok: boolean;
+  done: boolean; // true when the interview is complete
+  questionNumber: number; // 1-based index of the question just asked (if any)
+  // The interviewer's next line: usually brief feedback on the last answer
+  // plus the next question. Empty when done.
+  question: string;
+  // Only when done: a wrap-up grounded in the candidate's real answers/resume.
+  summary?: {
+    strengths: string[];
+    improvements: string[];
+    talkingPoints: string[]; // STAR-style, drawn from the resume — no invention
+  };
+  usedProvider: AiProvider;
+  // Truth-gate findings on the AI's text, if any (empty = clean).
+  truthViolations?: TruthViolationDTO[];
   error?: string;
 }
 
