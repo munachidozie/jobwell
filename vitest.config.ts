@@ -12,11 +12,7 @@ export default defineConfig({
   test: {
     root: __dirname,
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
-    // The Electron shell (src/main, src/preload) is superseded by the Tauri
-    // backend on this branch; its storage/service are now covered by the Rust
-    // test suite. Exclude its TS tests here so the Tauri build's test run only
-    // exercises the live shared core.
-    exclude: ["node_modules/**", "src/main/**", "src/preload/**"],
+    exclude: ["node_modules/**"],
     environment: "node",
     // node:sqlite is a Node builtin Vite's resolver doesn't recognize. Force
     // the test runner to import the source directly (not through Vite's

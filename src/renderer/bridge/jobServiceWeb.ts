@@ -1,13 +1,8 @@
 // The application core, running in the frontend (TypeScript), backed by the
-// Rust storage client. This is the Tauri-era equivalent of the old Electron
-// JobService: all business logic (match scoring, eligibility, pay parsing,
-// dedup inputs, truth-gate-ready data) stays in portable TS; only raw
-// persistence (and, in later phases, HTTP/AI/files) crosses into Rust.
-//
-// Phase 1 implements the storage-backed + pure-logic surface. HTTP (refresh,
-// job-by-link, FX), AI (cover letter, tailoring, interview, outreach), file
-// dialogs (resume/CSV import, export), and sync are stubbed with clear errors
-// until their phases.
+// The frontend application core. All business logic (match scoring,
+// eligibility, pay parsing, dedup inputs, truth-gate-ready data) stays in
+// portable TS; raw persistence, HTTP, AI, file dialogs, and sync cross into
+// Rust via the storage/http/ai/files/sync clients.
 import type {
   JobWithMatch,
   Profile,
@@ -133,10 +128,6 @@ async function buildJobsWithMatch(): Promise<JobWithMatch[]> {
       pay,
     };
   });
-}
-
-function notInPhase(feature: string): never {
-  throw new Error(`${feature} isn't available in this build yet (coming in a later migration phase).`);
 }
 
 export const jobServiceWeb = {
@@ -776,7 +767,4 @@ export const jobServiceWeb = {
     }
     return { ...result, truthViolations: [] };
   },
-
-  // ---- Deferred to later phases ----
-  notInPhase,
 };

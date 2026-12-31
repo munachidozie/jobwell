@@ -19,6 +19,5 @@
     }
   },
   "include": ["src"],
-  "comment": "The Tauri app uses src/renderer + src/shared + the Rust backend (src-tauri). The Electron shell (src/main, src/preload) is superseded and excluded from typecheck/build on this branch; it stays as reference until the Electron version is fully retired.",
-  "exclude": ["src/main", "src/preload"]
+  "comment": "The Tauri app uses src/renderer + src/shared + the Rust backend (src-tauri)."
 }

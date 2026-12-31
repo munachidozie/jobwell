@@ -148,9 +148,5 @@ export function createTauriBridge(): JobWellApi {
     deleteAllData: () => files.deleteAllData(),
     exportDocument: (format, title, body, suggestedName) =>
       files.exportDocument(format, title, body, suggestedName),
-
-    // ================= Deferred =================
-    // Browser extension (deferred feature)
-    getExtensionPairing: async () => ({ port: 0, token: "" }),
   };
 }

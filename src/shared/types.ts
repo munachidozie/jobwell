@@ -306,7 +306,6 @@ export interface JobWellApi {
   getAiConfig(): Promise<AiConfigPublic>;
   setAiConfig(config: AiConfigInput): Promise<AiConfigPublic>;
   askAssistant(question: string): Promise<AiResult>;
-  getExtensionPairing(): Promise<{ port: number; token: string }>;
   listJobSources(): Promise<JobSourceDTO[]>;
   addJobSource(source: {
     provider: string;
